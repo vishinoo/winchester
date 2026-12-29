@@ -300,3 +300,9 @@ def test_losing_economics_are_said_plainly():
     sc = {"name": "X", "reasoning": "r", "price_per_month": 10, "gross_margin_pct": 50, "monthly_churn_pct": 20, "cost_to_win_customer": 300}
     sc["calculated"] = effects.unit_economics(sc, 1e6, "revenue", "year")
     assert "loses money" in effects.render(Task(kind="unit_economics", title="U"), {"summary": "s", "scenarios": [sc]})
+
+
+@pytest.mark.parametrize("title,want", [("Day 1-5", "Call five clinics"), ("Day 1-5: Call clinics", "Call clinics"), ("Week 2-3", "Call five clinics"),
+                                        ("Day 3 - Send offer", "Send offer"), ("Call clinics", "Call clinics")])
+def test_plan_item_titles(title, want):
+    assert effects.item_title(title, "Call five clinics. Take notes.") == want

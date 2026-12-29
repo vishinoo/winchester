@@ -100,7 +100,15 @@ def draft_problem(task: Task, output: dict, goal: Goal | None) -> str:
     return ""
 
 
-_DAY = re.compile(r"^\s*days?\s*\d+(?:\s*(?:-|–|to)\s*\d+)?\s*[:.,-]\s*", re.I)
+_DAY = re.compile(r"^\s*(?:days?|weeks?)\s*\d+(?:\s*(?:-|–|to)\s*\d+)?\s*(?:[:.,]\s*|\s[-–]\s+|$)", re.I)
+
+
+def item_title(title: str, detail: str) -> str:
+    """The day is its own field, so a title that is only a date becomes the first sentence of the detail."""
+    if text := _DAY.sub("", title).strip():
+        return text
+    first = re.split(r"(?<=[.!?:;])\s", detail.strip())[0].rstrip(".:;")
+    return first if len(first) <= 90 else first[:90].rsplit(" ", 1)[0] + "…"
 
 
 def postprocess(s: Session, run: Run, task: Task, output: dict) -> dict:
@@ -115,7 +123,7 @@ def postprocess(s: Session, run: Run, task: Task, output: dict) -> dict:
                             for k in ("interview_guide", "outreach_message", "one_page_offer")]
     if task.kind == "project_plan":
         for i in output["items"]:
-            i["title"] = _DAY.sub("", i["title"]) or i["title"]  # the day is its own field
+            i["title"] = item_title(i["title"], i["detail"])
     if task.kind == "unit_economics":
         goal = s.get(Goal, run.goal_id) if run.goal_id else None
         for sc in output["scenarios"]:
