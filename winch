@@ -22,8 +22,8 @@ wait_healthy() {
 }
 
 build() {
-  (cd backend && uv sync --frozen --quiet)
-  (cd frontend && npm ci --no-fund --no-audit --loglevel=error && npm run --silent build)
+  (cd backend && uv sync --frozen --quiet) &&
+    (cd frontend && npm ci --no-fund --no-audit --silent && npm run --silent build -- --logLevel error)
 }
 
 setup() {
