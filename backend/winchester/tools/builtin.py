@@ -38,21 +38,42 @@ def record_source(ctx: ToolContext, url: str, title: str, text: str, fetched: bo
         return row.ref
 
 
+_STOP = set("the and for with from that this how what who why are can does best top guide about into your their our web search market markets".split())
+
+
+def _terms(text: str) -> list[str]:
+    """Rough word stems, enough to tell whether a result is about the query."""
+    return list(dict.fromkeys(re.sub(r"(ings?|ies|es|s|ed|y)$", "", w) for w in re.findall(r"[a-z][a-z0-9]{2,}", text.lower()) if w not in _STOP))
+
+
+def on_topic(query: str, hits: list[dict]) -> list[dict]:
+    """Encyclopedia search matches stray words deep in long pages. Keep a hit only if its title or snippet is about the query."""
+    want = _terms(query)
+    need = min(2, len(want))
+    return [h for h in hits if sum(any(t.startswith(w) for t in _terms(f"{h['title']} {h['text']}")) for w in want) >= need]
+
+
 async def _search_open(c: httpx.AsyncClient, query: str) -> list[dict]:
     """No-key search: Wikipedia for background and Hacker News for practitioner discussion."""
     out: list[dict] = []
+    query = " ".join(re.findall(r"[\w'-]+", query)[:6])  # models paste keyword lists, which match everything
     r = await c.get("https://en.wikipedia.org/w/api.php", params={
-        "action": "query", "list": "search", "srsearch": query, "format": "json", "srlimit": 4})
+        "action": "query", "list": "search", "srsearch": query, "format": "json", "srlimit": 8})
     r.raise_for_status()
     for h in r.json().get("query", {}).get("search", []):
         out.append({"url": "https://en.wikipedia.org/wiki/" + h["title"].replace(" ", "_"), "title": h["title"],
                     "text": html.unescape(re.sub(r"<[^>]+>", "", h["snippet"]))})
-    r = await c.get("https://hn.algolia.com/api/v1/search", params={"query": query, "tags": "story", "hitsPerPage": 4})
-    if r.is_success:
-        for h in r.json().get("hits", []):
-            if h.get("url"):
+    out = on_topic(query, out)[:4]
+    words = [w for w in re.findall(r"[\w-]+", query) if w.lower() not in _STOP]
+    for q in dict.fromkeys([" ".join(words), " ".join(words[:2])]):  # it needs every word to match, so retry shorter
+        r = await c.get("https://hn.algolia.com/api/v1/search", params={"query": q, "tags": "story", "hitsPerPage": 5})
+        hits = [h | {"text": ""} for h in r.json().get("hits", []) if h.get("url") and h.get("title")] if r.is_success else []
+        hits = on_topic(query, hits)
+        if hits:
+            for h in hits:
                 out.append({"url": h["url"], "title": h["title"],
                             "text": f"Linked on Hacker News, {h.get('points') or 0} points, {h.get('created_at', '')[:10]}"})
+            break
     return out
 
 
@@ -115,6 +136,7 @@ async def web_fetch(ctx: ToolContext, args: dict) -> dict:
     title, text = net.to_text(body, ctype)
     if len(text) < 80:
         raise ToolError("The page has no readable text. It may need a browser.")
+    text = re.sub(r"\A(?:Jump to content|From Wikipedia, the free encyclopedia|\s)+", "", text)
     ref = record_source(ctx, url, title, text[:60_000], fetched=True)
     return {"ref": ref, "title": title, "url": final, "text": text[: ctx.result_chars]}
 

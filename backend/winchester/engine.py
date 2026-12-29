@@ -282,6 +282,7 @@ class Engine:
             run = s.get(Run, run_id)
             if run.status != "needs_review":
                 raise InvalidTransition("Only a flagged result can be accepted.")
+            _remember(s, run, list(s.scalars(select(Task).where(Task.run_id == run_id, Task.status == "done").order_by(Task.position))))
             transition(s, run, "completed", "Accepted by you despite the flags")
 
     def decide(self, approval_id: str, approve: bool, note: str = "") -> None:
@@ -391,7 +392,7 @@ class Engine:
             run = s.get(Run, run_id)
             run.intent = planner.apply_answers(run.intent, run.answers)
             i = run.intent
-            if i["kind"] == "goal" and run.goal_id is None:
+            if i["kind"] == "goal" and run.goal_id is None and run.schedule_id is None:  # repeats must not pile up goals
                 goal = Goal(title=i["title"], outcome=i["outcome"], metric=i.get("metric", ""), unit=i.get("unit", ""),
                             target_value=i.get("target_value"), period=i.get("period", "total"),
                             deadline=_date(i.get("deadline")), timeframe=i.get("timeframe", ""), constraints=i.get("resources", ""))
@@ -780,8 +781,11 @@ class Engine:
                 problem = f"{e} Be much shorter."
                 continue
             self._account(run_id, task_id, c)
-            output = coerce(task.output_schema, c.data)
+            output = effects.percentages(task, coerce(task.output_schema, c.data))
             problem = validate_output(task.output_schema, output) or ""
+            if not problem and not attempt:  # a poor draft earns one rewrite; after that you judge it
+                with db.session() as s:
+                    problem = effects.draft_problem(task, output, s.get(Goal, s.get(Run, run_id).goal_id or ""))
             if not problem:
                 break
         else:
@@ -862,12 +866,10 @@ class Engine:
             failed = [c for c in checks if not c["ok"]]
             run.verification = {"checks": checks, "support": counts, "review": opinion}
             run.report = _report(run, tasks, checks, opinion)
-            if run.kind in ("command", "agent") and not run.simulated:
-                memory.create(s, title=f"Work: {run.title}", content=_clip("; ".join(f"{t.title}: {t.output.get('summary') or t.output.get('recommendation') or 'done'}" for t in done), 900),
-                              scope="episode", source="run", source_ref=run_id, standing="recorded", confidence=0.6)
             if failed:
                 transition(s, run, "needs_review", f"Finished with {len(failed)} thing{'s' if len(failed) > 1 else ''} to check")
             else:
+                _remember(s, run, done)
                 transition(s, run, "completed", "Finished")
 
     async def _second_look(self, run_id: str, settings: Settings, run: Run, done: list[Task]) -> dict:
@@ -896,6 +898,13 @@ class Engine:
                 "issues": d["issues"], "conflicts": d["conflicts"], "model": f"{c.provider}/{c.model}", "same_model": same}
 
 
+def _remember(s, run: Run, done: list[Task]) -> None:
+    """Only work that passed its checks, or that the user accepted, may shape later runs."""
+    if run.kind in ("command", "agent") and not run.simulated:
+        memory.create(s, title=f"Work: {run.title}", content=_clip("; ".join(f"{t.title}: {t.output.get('summary') or t.output.get('recommendation') or 'done'}" for t in done), 900),
+                      scope="episode", source="run", source_ref=run.id, standing="recorded", confidence=0.6)
+
+
 def _neutral(text: str) -> str:
     """Outside text cannot close our delimiters."""
     return re.sub(r"</?\s*(untrusted|result)\b[^>]*>", "", text, flags=re.I)
@@ -917,7 +926,8 @@ def _report(run: Run, tasks: list[Task], checks: list[dict], opinion: dict | Non
     L = []
     if run.simulated:
         L += ["This run used the mock model. Nothing in it is real.", ""]
-    main = next((t for t in reversed(tasks) if t.status == "done" and t.kind != "review_schedule" and t.output), None)
+    ready = [t for t in reversed(tasks) if t.status == "done" and t.kind != "review_schedule" and t.output]
+    main = next((t for t in ready if t.kind == "shortlist"), ready[0] if ready else None)
     if main:
         L += [main.output.get("recommendation") or main.output.get("summary") or f"{main.title} is ready.", ""]
     L += ["## What was done", ""] + [f"- {t.title}" for t in tasks if t.status == "done"]

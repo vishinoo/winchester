@@ -1,0 +1,85 @@
+@import "tailwindcss";
+@import "@fontsource-variable/cabin";
+@import "@fontsource-variable/source-serif-4";
+@import "@xyflow/react/dist/style.css";
+
+/* Colours come from the Winchester logo: electric blue on black, with near-white lettering.
+   Rose is reserved for things that failed or leave this Mac. */
+:root {
+  --page: #f1f3f8;
+  --sheet: #ffffff;
+  --line: #d3d8e4;
+  --ink: #0c0f17;
+  --soft: #555d70;
+  --accent: #0a43e0;
+  --fill: #0a4dff;
+  --wash: #e1e8ff;
+  --rose: #b01e3c;
+  --rose-wash: #fbe2e6;
+  --amber: #7d5200;
+  --amber-wash: #fbecc9;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #000000;
+    --sheet: #0e1118;
+    --line: #2a303e;
+    --ink: #ececec;
+    --soft: #9ea6b8;
+    --accent: #8daaff;
+    --fill: #0a4dff;
+    --wash: #15224d;
+    --rose: #ff94a5;
+    --rose-wash: #43141f;
+    --amber: #f0c365;
+    --amber-wash: #3d2f0d;
+  }
+}
+
+@theme inline {
+  --font-sans: "Cabin Variable", "Gill Sans", system-ui, sans-serif;
+  --font-serif: "Source Serif 4 Variable", Georgia, serif;
+  --color-page: var(--page);
+  --color-sheet: var(--sheet);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-accent: var(--accent);
+  --color-fill: var(--fill);
+  --color-wash: var(--wash);
+  --color-rose: var(--rose);
+  --color-rose-wash: var(--rose-wash);
+  --color-amber: var(--amber);
+  --color-amber-wash: var(--amber-wash);
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9rem;
+  --text-base: 1rem;
+  --text-lg: 1.15rem;
+  --text-xl: 1.45rem;
+  --text-2xl: 2rem;
+}
+
+@layer base {
+  body { @apply bg-page text-ink font-sans antialiased; font-size: 1rem; line-height: 1.5; }
+  h1 { @apply font-serif text-2xl font-semibold leading-tight tracking-tight text-balance; }
+  h2 { @apply text-lg font-semibold leading-snug; }
+  h3 { @apply font-semibold; }
+  button, [role="button"], summary { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input, select, textarea { @apply w-full rounded-md border border-line bg-sheet px-3 py-2 text-ink; }
+  input[type="checkbox"], input[type="radio"] { @apply size-4 w-4 shrink-0 p-0; accent-color: var(--accent); }
+  textarea { resize: vertical; }
+  ::placeholder { color: var(--soft); opacity: 0.85; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}
+
+.seg-live { animation: seg 1.6s ease-in-out infinite; }
+@keyframes seg { 50% { opacity: 0.35; } }
+
+.react-flow { --xy-background-color: transparent; --xy-edge-stroke: var(--soft); --xy-attribution-background-color: transparent; }
+.react-flow__node { font-family: inherit; }
+.react-flow__controls-button { background: var(--sheet); color: var(--ink); border-color: var(--line); fill: currentColor; }

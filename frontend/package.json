@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource-variable/cabin": "^6.0.1",
+    "@fontsource-variable/source-serif-4": "^6.0.2",
     "@xyflow/react": "^13.1.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",

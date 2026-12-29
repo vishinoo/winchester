@@ -103,7 +103,7 @@ def test_end_to_end_demo():
         engine.answer(rid, {"metric": "Revenue", "timeframe": "In 3 years", "resources": "10 hours a week, can code"})
         await engine.wait(rid)
         run = get(Run, rid)
-        assert run.status == "planned" and len(rows(Task, run_id=rid)) == 8 and not rows(ToolCall)
+        assert run.status == "planned" and len(rows(Task, run_id=rid)) == 9 and not rows(ToolCall)
         engine.start(rid)
         await engine.wait(rid)
         return rid

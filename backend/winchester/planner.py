@@ -25,7 +25,7 @@ GUARD = ("You are part of Winchester, a private assistant. Be concrete and hones
 INTENT_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["title", "outcome", "kind"],
     "properties": {
-        "title": {"type": "string", "minLength": 3, "maxLength": 80, "description": "Short plain title"},
+        "title": {"type": "string", "minLength": 3, "maxLength": 80, "description": "A name for the goal or task itself, 3 to 8 words, such as: Open a bakery in Leeds"},
         "outcome": {"type": "string", "minLength": 3, "maxLength": 300, "description": "What will be true when done"},
         "kind": {"type": "string", "enum": ["goal", "task", "question"],
                  "description": "goal: ongoing outcome over weeks or more. task: one deliverable. question: just an answer"},
@@ -111,6 +111,20 @@ def essential_questions(intent: dict) -> list[dict]:
     return qs
 
 
+def _words(text: str) -> set[str]:
+    return {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower())}
+
+
+def title(proposed: str, prompt: str, found: dict) -> str:
+    """Keep the model's title only if it is about this request; small models sometimes name the exercise instead."""
+    if _words(proposed) & _words(prompt) and not re.search(r"\b(request|restate\w*|user)\b", proposed, re.I):
+        return proposed
+    if found.get("target_value"):
+        return f"Reach {money(found['target_value'])}" + {"year": " a year", "month": " a month"}.get(found.get("period", ""), "")
+    text = " ".join(prompt.split())
+    return text if len(text) <= 70 else text[:70].rsplit(" ", 1)[0] + "…"
+
+
 async def read_intent(settings: Settings, target: Target, prompt: str):
     c = await complete(settings, target, system=GUARD, schema=INTENT_SCHEMA, max_tokens=400,
                        prompt=f"Restate this request without adding anything to it.\n\nRequest: {prompt}")
@@ -118,6 +132,7 @@ async def read_intent(settings: Settings, target: Target, prompt: str):
     found = facts(prompt)
     if found.get("target_value"):
         intent["kind"] = "goal"  # a money target is an ongoing outcome, whatever the model thought
+    intent["title"] = title(intent["title"], prompt, found)
     return intent | found, c
 
 
@@ -144,26 +159,33 @@ def business_template(intent: dict) -> Plan:
     about = f"The user wants: {intent['outcome']} Target: {amount}{per}. Timeframe: {intent.get('timeframe', 'not set')}."
     if intent.get("resources"):
         about += f" What the user brings: {intent['resources']}"
+    # Drafts are read by customers, so that task is never told the user's income target.
+    brings = f"What the user brings: {intent['resources']}\n\n" if intent.get("resources") else ""
     web = ["web.search", "web.fetch"]
 
     def research(key: str, title: str, ask: str) -> PlanTask:
         return PlanTask(key=key, title=title, kind="research", tools=web, min_tool_calls=2, max_steps=5,
-                        mission=f"{about}\n\nYour part: {ask} Search, open the most useful sources, and report only what they support.")
+                        depends_on=["candidates"],
+                        mission=f"{about}\n\nYour part: {ask} Search for the candidates' customers and problems, never for the user's income goal. "
+                                "Use 2 to 4 plain keywords per search. Skip results that are off topic, open the useful ones, and report only what they support.")
 
     return Plan(summary=f"Research the market from four angles, choose what to test, then set up a 30-day validation project toward {amount}{per}.",
                 origin="Business validation template", tasks=[
-        research("market", "Market demand", "find two or three markets that fit this user where demand is visible and growing."),
-        research("customers", "Customer problems", "find who has an urgent, expensive problem in these markets, and how they describe it."),
-        research("competitors", "Competitors and pricing", "find what existing alternatives charge and what customers complain about."),
-        PlanTask(key="economics", title="Unit economics", kind="unit_economics", tools=[], max_steps=1,
-                 mission=f"{about}\n\nYour part: propose up to three pricing scenarios with cautious assumptions. Code will calculate the results, so give only assumptions."),
+        PlanTask(key="candidates", title="Candidate ideas", kind="candidates", max_steps=1,
+                 mission=f"{about}\n\nYour part: propose three different businesses this user could start with what they bring. Each needs one specific kind of customer with a costly problem. Prefer a simple service or small tool for one trade over platforms, AI or blockchain. These are guesses that other agents will research next."),
+        research("market", "Market demand", "find signs that demand for the three candidates is growing or shrinking."),
+        research("customers", "Customer problems", "find how the candidates' customers describe the problem and what it costs them."),
+        research("competitors", "Competitors and pricing", "find existing alternatives to the three candidates, what they charge and what customers dislike."),
+        PlanTask(key="economics", title="Unit economics", kind="unit_economics", tools=[], max_steps=1, depends_on=["candidates"],
+                 mission=f"{about}\n\nYour part: give one pricing scenario for each candidate, using its name, with cautious assumptions. Code will calculate the results, so give only assumptions."),
         PlanTask(key="shortlist", title="Opportunity shortlist", kind="shortlist", max_steps=1,
-                 depends_on=["market", "customers", "competitors", "economics"],
-                 mission=f"{about}\n\nYour part: choose up to three opportunities that the research supports, and recommend one to test first. Cite sources."),
+                 depends_on=["candidates", "market", "customers", "competitors", "economics"],
+                 mission=f"{about}\n\nYour part: rank the candidates using the research, and recommend one to test first. Say plainly where the research was thin or off topic. Cite sources."),
         PlanTask(key="validation", title="30-day validation project", kind="project_plan", max_steps=1, depends_on=["shortlist"],
-                 mission=f"{about}\n\nYour part: plan 30 days of work to test the recommended opportunity with real people. The user talks to customers; agents only research and draft."),
+                 mission=f"{about}\n\nYour part: plan 30 days of work to test the recommended opportunity with real people. The user talks to customers; agents only research and draft. Include how many conversations and paying customers would count as success, and when to stop."),
         PlanTask(key="assets", title="Discovery and offer drafts", kind="assets", max_steps=1, depends_on=["shortlist"],
-                 mission=f"{about}\n\nYour part: draft a customer interview guide, a short outreach message and a one-page offer for the recommended opportunity. Use [brackets] for anything you do not know. Drafts only; nothing is sent."),
+                 mission=f"{brings}Your part: draft a customer interview guide, a short outreach message and a one-page offer for the recommended opportunity. "
+                         "The reader is that opportunity's customer. Write about their problem and what they get. Never mention the user's own goals, budget or income target. Use [brackets] for anything you do not know. Drafts only; nothing is sent."),
         PlanTask(key="pipeline", title="Weekly pipeline review", kind="review_schedule", max_steps=1, depends_on=["validation"],
                  mission="Schedule a review every Monday at 9:00 that reports the real outcomes you have recorded."),
     ])
@@ -228,10 +250,24 @@ def repair(raw: dict, tool_names: list[str], agents: list[str], limit: int) -> P
     return Plan(summary=raw["summary"], origin="Written by the model", tasks=tasks, repairs=notes)
 
 
+def steer(plan: Plan, web_access: bool, feedback: str) -> Plan:
+    """Fit the fixed template to this run. Feedback reaches every agent instead of throwing the template away."""
+    for t in plan.tasks:
+        if feedback and t.kind != "review_schedule":
+            t.mission += f"\n\nThe user asked for this change, so follow it: {feedback}"
+        if t.kind == "research" and not web_access:
+            t.kind, t.tools, t.min_tool_calls, t.max_steps = "text", [], 0, 1
+    if feedback:
+        plan.summary += f" Every agent was told: “{feedback}”"
+    if not web_access:
+        plan.repairs.append("Research tasks work from general knowledge only, because web access is off")
+    return plan
+
+
 async def make_plan(settings: Settings, target: Target, run: Run, feedback: str = ""):
     intent = dict(run.intent)
-    if intent["kind"] == "goal" and intent.get("business") and not feedback:
-        return business_template(intent), None
+    if intent["kind"] == "goal" and intent.get("business"):
+        return steer(business_template(intent), settings.web_access, feedback), None
     tools = all_tools()
     names = [n for n, t in tools.items() if t.tier != "high_impact" and (settings.web_access or not n.startswith("web."))]
     with db.session() as s:
@@ -240,7 +276,7 @@ async def make_plan(settings: Settings, target: Target, run: Run, feedback: str 
                                                project_id=run.project_id, model_is_local=target.is_local, has_egress=True)
     if intent["kind"] == "question":
         plan = Plan(summary="Answer the question directly.", origin="Single answer", tasks=[
-            PlanTask(key="answer", title="Answer", kind="text", mission=run.prompt,
+            PlanTask(key="answer", title="Answer", kind="text", mission=run.prompt + (f"\n\nThe user added: {feedback}" if feedback else ""),
                      tools=[n for n in ("web.search", "web.fetch", "calculate") if n in names], max_steps=5)])
         return plan, None
     known = "\n".join(f"- {m['title']}: {m['content']} ({m['standing']})" for m in used) or "- nothing relevant"

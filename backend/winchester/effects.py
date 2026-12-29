@@ -77,6 +77,32 @@ def unit_economics(scenario: dict, target: float | None, metric: str, period: st
     return out
 
 
+def percentages(task: Task, output: dict) -> dict:
+    """Small models often write 5% as 0.05. A margin of 1% or less, or churn under 0.3%, is that mistake."""
+    if task.kind == "unit_economics" and isinstance(output, dict):
+        for sc in output.get("scenarios") or []:
+            for field, limit in (("gross_margin_pct", 1), ("monthly_churn_pct", 0.3)):
+                v = sc.get(field) if isinstance(sc, dict) else None
+                if isinstance(v, (int, float)) and 0 < v <= limit:
+                    sc[field] = round(v * 100, 4)
+    return output
+
+
+def draft_problem(task: Task, output: dict, goal: Goal | None) -> str:
+    """Catch drafts that talk to a customer about the user's own income target."""
+    if task.kind != "assets" or not goal or not goal.target_value:
+        return ""
+    v = goal.target_value
+    forms = [f"{v:,.0f}", f"{v:.0f}"] + ([f"{v / 1e6:g} million", f"{v / 1e6:g}m"] if v >= 1e6 else [f"{v / 1e3:g}k"] if v >= 1e3 else [])
+    text = json.dumps(output).lower()
+    if any(re.search(rf"\$\s?{re.escape(f)}\b", text) for f in forms):
+        return "The reader is a customer. Remove the user's own income target and write about the customer's problem."
+    return ""
+
+
+_DAY = re.compile(r"^\s*days?\s*\d+(?:\s*(?:-|–|to)\s*\d+)?\s*[:.,-]\s*", re.I)
+
+
 def postprocess(s: Session, run: Run, task: Task, output: dict) -> dict:
     ledger = {e.ref: e for e in s.scalars(select(Evidence).where(Evidence.run_id == run.id))}
     refs = re.findall(r'"S\d+"', json.dumps([e.get("result") for e in task.transcript]
@@ -84,6 +110,9 @@ def postprocess(s: Session, run: Run, task: Task, output: dict) -> dict:
     output = check_sources(output, ledger)
     if not refs and output.get("support") == "unsupported":
         output["support"] = "unsourced"  # nothing was looked up, which the report says plainly
+    if task.kind == "project_plan":
+        for i in output["items"]:
+            i["title"] = _DAY.sub("", i["title"]) or i["title"]  # the day is its own field
     if task.kind == "unit_economics":
         goal = s.get(Goal, run.goal_id) if run.goal_id else None
         for sc in output["scenarios"]:
@@ -114,6 +143,11 @@ def render(task: Task, o: dict) -> str:
                 L.append(f"  > {f['quote']}")
         if o["open_questions"]:
             L += ["", "## Still unknown", ""] + [f"- {q}" for q in o["open_questions"]]
+    elif task.kind == "candidates":
+        L += [o["summary"], "", "These are guesses to research, not findings.", ""]
+        for x in o["ideas"]:
+            L += [f"## {x['name']}", "", f"- Customer: {x['customer']}", f"- Problem: {x['problem']}", f"- Offer: {x['offer']}",
+                  f"- Search for: {x['search']}", ""]
     elif task.kind == "unit_economics":
         L += [o["summary"], "", "Prices, margins, churn and costs below are assumptions, not data. The results are calculated from them.", ""]
         for sc in o["scenarios"]:
@@ -127,7 +161,7 @@ def render(task: Task, o: dict) -> str:
             if c["ltv_to_cac"] is not None:
                 L.append(f"- Lifetime profit is {c['ltv_to_cac']:g} times the cost to win a customer")
             if c["payback_months"] is not None:
-                L.append(f"- Months to earn back that cost: {c['payback_months']:g}")
+                L.append(f"- Each customer repays the cost of winning them after {c['payback_months']:g} months")
             L.append("")
     elif task.kind == "shortlist":
         L += [o["recommendation"], ""]

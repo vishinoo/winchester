@@ -1,0 +1,135 @@
+#!/bin/bash
+# Winchester: set up, run and update the app on this Mac.
+set -euo pipefail
+cd "$(dirname "$0")"
+ROOT="$PWD"
+export WINCHESTER_HOME="${WINCHESTER_HOME:-$HOME/.winchester}"
+export WINCHESTER_PORT="${WINCHESTER_PORT:-8420}"
+URL="http://127.0.0.1:$WINCHESTER_PORT"
+LABEL="local.winchester"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+
+say() { printf '%s\n' "$*"; }
+die() { say "$*" >&2; exit 1; }
+py() { (cd "$ROOT/backend" && .venv/bin/python -m winchester "$@"); }
+installed() { [ -x backend/.venv/bin/python ] && [ -f frontend/dist/index.html ]; }
+healthy() { curl -fsS -m 2 "$URL/api/health" >/dev/null 2>&1; }
+serviced() { launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; }
+
+wait_healthy() {
+  for _ in $(seq 60); do healthy && return 0; sleep 0.5; done
+  return 1
+}
+
+build() {
+  (cd backend && uv sync --frozen --quiet)
+  (cd frontend && npm ci --no-fund --no-audit --loglevel=error && npm run --silent build)
+}
+
+setup() {
+  command -v uv >/dev/null || die "Install uv first: https://docs.astral.sh/uv/getting-started/installation/"
+  command -v node >/dev/null || die "Install Node 20.19 or newer first: https://nodejs.org"
+  node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=12)||(a===20&&b>=19)?0:1)' || die "Node 20.19+ or 22.12+ is needed. You have $(node -v)."
+  build
+  say "Winchester is installed. Start it with: ./winch start"
+  command -v ollama >/dev/null || say "For local models, install Ollama from https://ollama.com, then run: ollama pull qwen2.5:3b"
+}
+
+start() {
+  installed || setup
+  if healthy; then say "Winchester is already running at $URL"; open "$URL"; return; fi
+  (wait_healthy && open "$URL") &
+  py serve
+}
+
+dev() {
+  [ -x backend/.venv/bin/python ] && [ -d frontend/node_modules ] || setup
+  trap 'kill 0' EXIT
+  py serve &
+  (cd frontend && npm run dev)
+}
+
+checks() {
+  local failed=0 a b c
+  (cd backend && .venv/bin/ruff check .) & a=$!
+  (cd backend && .venv/bin/pytest -q -n 4) & b=$!
+  (cd frontend && npm run --silent typecheck) & c=$!
+  wait $a || failed=1; wait $b || failed=1; wait $c || failed=1
+  [ $failed = 0 ] && say "All checks passed." || die "Some checks failed."
+}
+
+update() {
+  [ -z "$(git status --porcelain --untracked-files=no)" ] || die "You have uncommitted changes. Commit them or put them aside, then update."
+  local was_service=0 before
+  before=$(git rev-parse HEAD)
+  git fetch --quiet
+  if [ "$(git rev-parse '@{upstream}')" = "$before" ]; then say "Already up to date."; return; fi
+  if serviced; then was_service=1; elif healthy; then die "Winchester is running in another window. Stop it with Control-C, then update."; fi
+  [ ! -f "$WINCHESTER_HOME/winchester.db" ] || py backup
+  git merge --ff-only --quiet '@{upstream}' || die "Your copy has commits that GitHub does not. Push or rebase them, then update."
+  [ $was_service = 0 ] || launchctl bootout "gui/$(id -u)/$LABEL"
+  if ! build; then
+    git reset --keep --quiet "$before"
+    build || true
+    [ $was_service = 0 ] || service_on
+    die "The new version did not build, so your previous version is back."
+  fi
+  say "Updated: $(git log --oneline "$before..HEAD" | wc -l | tr -d ' ') new commits."
+  if [ $was_service = 1 ]; then service_on; else say "Start it with: ./winch start"; fi
+}
+
+service_on() {
+  mkdir -p "$(dirname "$PLIST")" "$WINCHESTER_HOME"
+  ROOT="$ROOT" PLIST="$PLIST" LABEL="$LABEL" backend/.venv/bin/python - <<'PY'
+import os, plistlib
+e = os.environ
+log = f"{e['WINCHESTER_HOME']}/server.log"
+plistlib.dump({
+    "Label": e["LABEL"], "ProgramArguments": [f"{e['ROOT']}/backend/.venv/bin/python", "-m", "winchester", "serve"],
+    "WorkingDirectory": f"{e['ROOT']}/backend", "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 10,
+    "EnvironmentVariables": {"WINCHESTER_HOME": e["WINCHESTER_HOME"], "WINCHESTER_PORT": e["WINCHESTER_PORT"], "PATH": e["PATH"]},
+    "StandardOutPath": log, "StandardErrorPath": log}, open(e["PLIST"], "wb"))
+PY
+  # launchd can take a moment to let go of the previous copy.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null && break; sleep 1; done
+  wait_healthy && say "Winchester runs in the background at $URL and starts when you log in." || die "It did not start. See $WINCHESTER_HOME/server.log"
+}
+
+service() {
+  case "${1:-}" in
+    on) installed || setup
+        serviced && die "It is already on."
+        healthy && die "Winchester is running in another window. Stop it with Control-C first."
+        service_on ;;
+    off) launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true; rm -f "$PLIST"; say "Winchester no longer runs in the background." ;;
+    *) die "Use: ./winch service on, or ./winch service off" ;;
+  esac
+}
+
+restore() {
+  [ -f "${1:-}" ] || die "Use: ./winch restore path/to/backup.tar.gz"
+  local file; file="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+  py restore "$file"
+}
+
+case "${1:-help}" in
+  setup) setup ;;
+  start) start ;;
+  dev) dev ;;
+  test) checks ;;
+  update) update ;;
+  backup) py backup ;;
+  restore) restore "${2:-}" ;;
+  service) service "${2:-}" ;;
+  *) cat <<'H'
+./winch setup             Install what Winchester needs and build the interface
+./winch start             Run it and open the browser
+./winch update            Back up, pull from GitHub, rebuild and restart
+./winch service on|off    Keep it running in the background, so schedules fire
+./winch backup            Save a copy of your data
+./winch restore FILE      Go back to a saved copy
+./winch test              Run every check
+./winch dev               Run with live reload while changing the code
+H
+  ;;
+esac

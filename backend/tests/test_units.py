@@ -241,3 +241,39 @@ def test_strict_schema_for_claude():
     s = providers.strict_schema({"type": "object", "properties": {"a": {"type": "object"}, "b": {"type": "array", "maxItems": 3, "items": {"type": "string", "minLength": 1}}}, "required": ["a"]})
     assert s["additionalProperties"] is False and s["properties"]["a"]["type"] == "string"
     assert "maxItems" not in json.dumps(s) and "minLength" not in json.dumps(s)
+
+
+def test_title_guard():
+    p = "I want to build a business that can generate $1 million in annual revenue."
+    assert planner.title("Request Restatement", p, planner.facts(p)) == "Reach $1,000,000 a year"
+    assert planner.title("Build a $1M business", p, planner.facts(p)) == "Build a $1M business"
+    assert planner.title("User Request", "Learn Spanish", {}) == "Learn Spanish"
+
+
+def test_off_topic_search_results_are_dropped():
+    from winchester.tools.builtin import on_topic
+    hits = [{"title": "Zumwalt-class destroyer", "text": "an expensive ship"},
+            {"title": "Appointment scheduling software", "text": "used by dental offices"}]
+    assert on_topic("dental appointment scheduling", hits) == hits[1:]
+
+
+def test_drafts_may_not_pitch_the_users_own_target():
+    from winchester.models import Goal, Task
+    goal, task = Goal(title="x", target_value=1_000_000), Task(kind="assets")
+    assert effects.draft_problem(task, {"assets": [{"title": "Hi", "body": "earn $1 million a year"}]}, goal)
+    assert not effects.draft_problem(task, {"assets": [{"title": "Hi", "body": "save $100 a month"}]}, goal)
+
+
+def test_fractions_written_for_percentages_are_corrected():
+    from winchester.models import Task
+    out = effects.percentages(Task(kind="unit_economics"), {"scenarios": [{"gross_margin_pct": 0.6, "monthly_churn_pct": 0.05},
+                                                                          {"gross_margin_pct": 60, "monthly_churn_pct": 2}]})
+    assert out["scenarios"] == [{"gross_margin_pct": 60, "monthly_churn_pct": 5}, {"gross_margin_pct": 60, "monthly_churn_pct": 2}]
+
+
+def test_plan_changes_steer_the_business_template():
+    plan = planner.business_template({"outcome": "Earn", "target_value": 1e6, "metric": "revenue", "period": "year"})
+    keys = [t.key for t in plan.tasks]
+    out = planner.steer(plan, web_access=False, feedback="Focus on dentists")
+    assert [t.key for t in out.tasks] == keys and all("dentists" in t.mission for t in out.tasks if t.kind != "review_schedule")
+    assert not any(t.tools or t.min_tool_calls for t in out.tasks) and out.repairs

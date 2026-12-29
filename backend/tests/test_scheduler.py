@@ -98,3 +98,19 @@ def test_validation():
         with pytest.raises(ValueError):
             scheduler.validate(*bad, "UTC")
     scheduler.validate("cron", "0 9 * * 1", "Europe/London")
+
+
+def test_repeating_requests_do_not_pile_up_goals():
+    from conftest import use_mock
+
+    from winchester.models import Goal
+    use_mock()
+
+    async def main():
+        add(action="command", prompt="Grow my newsletter to 500 readers in 6 months")
+        [rid] = scheduler.tick(db.now() + timedelta(seconds=1))
+        engine.launch(rid)
+        await engine.wait(rid)
+        with db.session() as s:
+            assert s.get(Run, rid).intent["kind"] == "goal" and not list(s.scalars(select(Goal)))
+    go(main())
