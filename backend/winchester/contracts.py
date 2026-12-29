@@ -50,9 +50,11 @@ OUTPUTS: dict[str, dict] = {
                                           offer=TXT, biggest_risk=TXT,
                                           first_test=TXT, sources=SOURCES), 1, 3)),
     "project_plan": _o(title=TXT, summary=TXT,
-                       items=_arr(_o(title=TXT, detail=TXT, owner={"enum": ["user", "agent"], "type": "string"},
-                                     day={"type": "integer", "minimum": 1, "maximum": 90}), 3, 10)),
-    "assets": _o(assets=_arr(_o(title=TXT, body=TXT), 1, 3)),
+                       items=_arr(_o(title=TXT | {"description": "The action itself, such as: Interview five clinic managers. Never a date or week"}, detail=TXT, owner={"enum": ["user", "agent"], "type": "string"},
+                                     day={"type": "integer", "minimum": 1, "maximum": 30}), 3, 10)),
+    "assets": _o(interview_guide=TXT | {"description": "Eight open questions to ask a potential customer about their problem, one per line"},
+                 outreach_message=TXT | {"description": "Under 90 words, written to one potential customer, asking for a 15 minute call"},
+                 one_page_offer=TXT | {"description": "Headline, their problem, what they get, price in [brackets], next step"}),
 }
 MODEL_KINDS = ["text", "research"]  # kinds a model may choose when it writes its own plan
 

@@ -853,6 +853,11 @@ class Engine:
         if sum(counts.values()):
             checks.append({"name": "Statements have sources", "ok": counts["unsupported"] == 0,
                            "detail": f"{counts['quoted']} with a matching quote, {counts['cited']} with a source listed, {counts['unsupported']} with none"})
+        losing = [sc["name"] for t in done if t.kind == "unit_economics" for sc in t.output["scenarios"]
+                  if sc["calculated"]["ltv_to_cac"] is not None and sc["calculated"]["ltv_to_cac"] < 1]
+        if losing:
+            checks.append({"name": "Assumed prices cover the cost of winning customers", "ok": False,
+                           "detail": f"every new customer would lose money for {', '.join(losing)}"})
         if unknown:
             checks.append({"name": "Every action is accounted for", "ok": False, "detail": f"{unknown} may or may not have taken effect"})
         opinion = None

@@ -180,7 +180,7 @@ def business_template(intent: dict) -> Plan:
                  mission=f"{about}\n\nYour part: give one pricing scenario for each candidate, using its name, with cautious assumptions. Code will calculate the results, so give only assumptions."),
         PlanTask(key="shortlist", title="Opportunity shortlist", kind="shortlist", max_steps=1,
                  depends_on=["candidates", "market", "customers", "competitors", "economics"],
-                 mission=f"{about}\n\nYour part: rank the candidates using the research, and recommend one to test first. Say plainly where the research was thin or off topic. Cite sources."),
+                 mission=f"{about}\n\nYour part: rank the candidates using the research, and recommend one to test first. Never recommend one where every new customer loses money without saying so. Say plainly where the research was thin or off topic. Cite sources."),
         PlanTask(key="validation", title="30-day validation project", kind="project_plan", max_steps=1, depends_on=["shortlist"],
                  mission=f"{about}\n\nYour part: plan 30 days of work to test the recommended opportunity with real people. The user talks to customers; agents only research and draft. Include how many conversations and paying customers would count as success, and when to stop."),
         PlanTask(key="assets", title="Discovery and offer drafts", kind="assets", max_steps=1, depends_on=["shortlist"],

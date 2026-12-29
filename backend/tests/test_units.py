@@ -277,3 +277,26 @@ def test_plan_changes_steer_the_business_template():
     out = planner.steer(plan, web_access=False, feedback="Focus on dentists")
     assert [t.key for t in out.tasks] == keys and all("dentists" in t.mission for t in out.tasks if t.kind != "review_schedule")
     assert not any(t.tools or t.min_tool_calls for t in out.tasks) and out.repairs
+
+
+@pytest.mark.parametrize("kind", list(OUTPUTS))
+def test_bounded_answers_always_fit(kind):
+    def longest(s):
+        if "enum" in s:
+            return max(len(str(x)) for x in s["enum"])
+        if s.get("type") == "object":
+            return sum(longest(v) + len(k) + 6 for k, v in s["properties"].items())
+        if s.get("type") == "array":
+            return s["maxItems"] * (longest(s["items"]) + 2)
+        return s.get("maxLength", 12)
+    schema = dict(OUTPUTS[kind])
+    limited = json.loads(json.dumps(schema).replace('"items": {"type": "string"}, "maxItems": 5', '"items": {"type": "string", "enum": ["S10"]}, "maxItems": 5'))
+    assert longest(providers.bound(limited, 6600)) < 2200 * 4
+    assert validate_output(providers.bound(schema, 6600), providers.sample(schema)) is None
+
+
+def test_losing_economics_are_said_plainly():
+    from winchester.models import Task
+    sc = {"name": "X", "reasoning": "r", "price_per_month": 10, "gross_margin_pct": 50, "monthly_churn_pct": 20, "cost_to_win_customer": 300}
+    sc["calculated"] = effects.unit_economics(sc, 1e6, "revenue", "year")
+    assert "loses money" in effects.render(Task(kind="unit_economics", title="U"), {"summary": "s", "scenarios": [sc]})

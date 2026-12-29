@@ -110,6 +110,9 @@ def postprocess(s: Session, run: Run, task: Task, output: dict) -> dict:
     output = check_sources(output, ledger)
     if not refs and output.get("support") == "unsupported":
         output["support"] = "unsourced"  # nothing was looked up, which the report says plainly
+    if task.kind == "assets":
+        output["assets"] = [{"title": _label(k), "body": re.sub(r"<br\s*/?>", "\n", output[k], flags=re.I).strip()}
+                            for k in ("interview_guide", "outreach_message", "one_page_offer")]
     if task.kind == "project_plan":
         for i in output["items"]:
             i["title"] = _DAY.sub("", i["title"]) or i["title"]  # the day is its own field
@@ -160,6 +163,8 @@ def render(task: Task, o: dict) -> str:
             L.append(f"- Lifetime gross profit per customer: ${c['lifetime_gross_profit']:,.2f}")
             if c["ltv_to_cac"] is not None:
                 L.append(f"- Lifetime profit is {c['ltv_to_cac']:g} times the cost to win a customer")
+                if c["ltv_to_cac"] < 1:
+                    L.append("- **At these numbers every new customer loses money.**")
             if c["payback_months"] is not None:
                 L.append(f"- Each customer repays the cost of winning them after {c['payback_months']:g} months")
             L.append("")

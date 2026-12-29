@@ -83,15 +83,43 @@ async def ollama_models(settings: Settings) -> list[dict]:
              "quantization": m.get("details", {}).get("quantization_level", "")} for m in r.json().get("models", [])]
 
 
+def bound(schema: dict, chars: int) -> dict:
+    """Give every string a length limit so that a complete answer always fits in `chars`.
+
+    Small models can fall into repeating themselves until they hit the token cap, which wastes minutes and yields
+    nothing. The local runner enforces maxLength while generating, so this turns a lost answer into a short one.
+    """
+    def weight(name: str, s: dict) -> int:
+        kind = s.get("type")
+        if "enum" in s or kind in ("number", "integer", "boolean", "null") or "enum" in s.get("items", {}):
+            return 0
+        return 3 if kind == "array" or name == "body" else 1
+
+    if "anyOf" in schema:
+        return schema | {"anyOf": [bound(x, chars) for x in schema["anyOf"]]}
+    if schema.get("type") == "object" or "properties" in schema:
+        props = schema.get("properties", {})
+        total = sum(weight(k, v) for k, v in props.items()) or 1
+        return schema | {"properties": {k: bound(v, chars * (weight(k, v) or 1) // total) for k, v in props.items()}}
+    if schema.get("type") == "array" and isinstance(schema.get("items"), dict):
+        most = min(schema.get("maxItems", 8), 8 if schema.get("minItems", 0) <= 8 else schema["minItems"])
+        return schema | {"maxItems": most, "items": bound(schema["items"], chars // max(most, 1))}
+    if schema.get("type") == "string" and "enum" not in schema:
+        room = max(60, min(chars, 1800))  # the runner rejects very long limits
+        return schema | {"maxLength": max(min(schema.get("maxLength", room), room), schema.get("minLength", 0))}
+    return schema
+
+
 async def _ollama(settings: Settings, target: Target, system: str, prompt: str, schema: dict | None,
                   max_tokens: int) -> Completion:
     body: dict = {
         "model": target.model, "stream": False, "keep_alive": "10m",
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-        "options": {"num_ctx": settings.ollama_context, "num_predict": max_tokens, "temperature": 0.2},
+        "options": {"num_ctx": settings.ollama_context, "num_predict": max_tokens, "temperature": 0.2,
+                    "repeat_penalty": 1.12},
     }
     if schema:
-        body["format"] = schema
+        body["format"] = bound(schema, max_tokens * 3)
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(900, connect=5), trust_env=False) as c:
             r = await c.post(f"{settings.ollama_url}/api/chat", json=body)
