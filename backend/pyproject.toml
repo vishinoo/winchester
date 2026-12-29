@@ -1,0 +1,41 @@
+[project]
+name = "winchester"
+version = "0.1.0"
+description = "Local-first personal executive agent"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "pydantic>=2.8",
+  "sqlalchemy>=2.0.30",
+  "alembic>=1.13",
+  "httpx>=0.27",
+  "keyring>=25",
+  "croniter>=3",
+  "jsonschema>=4.22",
+  "tzdata>=2024.1",
+  "anthropic>=1.0",
+  "mcp>=2.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-xdist>=3.6", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["winchester"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "UP", "ASYNC"]
+ignore = ["E501", "B008", "B904", "ASYNC230", "ASYNC240"]
