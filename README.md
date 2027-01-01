@@ -1,5 +1,7 @@
 # Winchester
 
+<img width="1024" height="1024" alt="image" src="https://github.com/user-attachments/assets/0ee0d54a-8410-48e3-80f6-4b6922564784" />
+
 A private assistant that runs on your Mac. You describe a goal, it asks what it must, shows you a plan, then a small team of agents researches, drafts and organises the work. Progress is measured only by results you record.
 
 Models run locally through [Ollama](https://ollama.com) by default. Anything that would send, publish or change something outside Winchester waits for your approval.
